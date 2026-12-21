@@ -20,10 +20,11 @@ logging.basicConfig(
 
 
 def search_queries(retriever, q_reps, p_lookup, args):
+    depth = min(args.depth, len(p_lookup))
     if args.batch_size > 0:
-        all_scores, all_indices = retriever.batch_search(q_reps, args.depth, args.batch_size, args.quiet)
+        all_scores, all_indices = retriever.batch_search(q_reps, depth, args.batch_size, args.quiet)
     else:
-        all_scores, all_indices = retriever.search(q_reps, args.depth)
+        all_scores, all_indices = retriever.search(q_reps, depth)
 
     psg_indices = [[str(p_lookup[x]) for x in q_dd] for q_dd in all_indices]
     psg_indices = np.array(psg_indices)
@@ -51,6 +52,9 @@ def search_queries_by_shard(index_files, q_reps, args):
     shard_iter = tqdm(index_files, desc='Searching shards', disable=args.quiet)
     for index_file in shard_iter:
         p_reps, p_lookup = pickle_load(index_file)
+        shard_depth = min(args.depth, len(p_lookup))
+        if shard_depth == 0:
+            continue
         retriever = FaissFlatSearcher(p_reps)
         retriever.add(p_reps)
 
@@ -64,10 +68,10 @@ def search_queries_by_shard(index_files, q_reps, args):
             retriever.index = faiss.index_cpu_to_gpu(res, 0, retriever.index, co)
 
         if args.batch_size > 0:
-            shard_scores, shard_local_indices = retriever.batch_search(q_reps, args.depth, args.batch_size, args.quiet)
+            shard_scores, shard_local_indices = retriever.batch_search(q_reps, shard_depth, args.batch_size, args.quiet)
         else:
-            shard_scores, shard_local_indices = retriever.search(q_reps, args.depth)
-        shard_indices = np.arange(offset, offset + len(p_lookup), dtype=np.int64)[shard_local_indices]
+            shard_scores, shard_local_indices = retriever.search(q_reps, shard_depth)
+        shard_indices = np.where(shard_local_indices >= 0, shard_local_indices.astype(np.int64) + offset, -1)
         all_scores, all_indices = merge_results(all_scores, all_indices, shard_scores, shard_indices, args.depth)
         all_lookup += p_lookup
         offset += len(p_lookup)
