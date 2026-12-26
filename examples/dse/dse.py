@@ -3,12 +3,13 @@ from typing import Dict, Optional
 
 import torch
 import torch.distributed as dist
-from torch import nn, Tensor
+from torch import Tensor
 
 from transformers import PreTrainedModel, AutoModelForCausalLM
 from peft import LoraConfig, TaskType, get_peft_model, PeftModel
 
 from transformers.file_utils import ModelOutput
+from tevatron.retriever.modeling import EncoderModel
 from arguments import ModelArguments, TevatronTrainingArguments as TrainingArguments
 
 import logging
@@ -23,7 +24,7 @@ class EncoderOutput(ModelOutput):
     scores: Optional[Tensor] = None
 
 
-class DSEModel(nn.Module):
+class DSEModel(EncoderModel):
     TRANSFORMER_CLS = AutoModelForCausalLM
 
     def __init__(self,
@@ -32,19 +33,8 @@ class DSEModel(nn.Module):
                  normalize: bool = False,
                  temperature: float = 1.0,
                  ):
-        super().__init__()
-        self.config = encoder.config
-        self.config.hidden_size = 4096
-        self.hidden_size = 4096
-        self.encoder = encoder
-        self.pooling = pooling
-        self.normalize = normalize
-        self.temperature = temperature
-        self.cross_entropy = nn.CrossEntropyLoss(reduction='mean')
-        self.is_ddp = dist.is_initialized()
-        if self.is_ddp:
-            self.process_rank = dist.get_rank()
-            self.world_size = dist.get_world_size()
+        super().__init__(encoder, pooling, normalize, temperature)
+        self.hidden_size = getattr(self.config, "text_config", self.config).hidden_size
 
     def forward(self, query: Dict[str, Tensor] = None, passage: Dict[str, Tensor] = None):
         q_reps = self.encode_query(query) if query else None
